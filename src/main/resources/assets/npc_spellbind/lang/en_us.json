@@ -1,0 +1,8 @@
+{
+  "item.npc_spellbind.spell_binding_wand": "Spell Binding Wand",
+  "itemGroup.npc_spellbind": "NPC Spellbind",
+  "gui.npc_spellbind.title": "NPC Spells: %s",
+  "gui.npc_spellbind.hint": "Hold a scroll on your cursor, then click its slot",
+  "gui.npc_spellbind.range_label": "Range",
+  "gui.npc_spellbind.range": "Range"
+}

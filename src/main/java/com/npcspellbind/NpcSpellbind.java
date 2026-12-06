@@ -1,0 +1,31 @@
+package com.npcspellbind;
+
+import com.mojang.logging.LogUtils;
+import com.npcspellbind.network.NpcSetRangePacket;
+import net.neoforged.bus.api.IEventBus;
+import net.neoforged.fml.common.Mod;
+import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent;
+import net.neoforged.neoforge.common.NeoForge;
+import org.slf4j.Logger;
+
+@Mod(NpcSpellbind.MODID)
+public class NpcSpellbind {
+
+    public static final String MODID = "npc_spellbind";
+    public static final Logger LOGGER = LogUtils.getLogger();
+
+    public NpcSpellbind(IEventBus modEventBus) {
+        ModItems.ITEMS.register(modEventBus);
+        ModMenus.MENUS.register(modEventBus);
+
+        modEventBus.addListener(this::commonSetup);
+        modEventBus.addListener(NpcSetRangePacket::register);
+
+        NeoForge.EVENT_BUS.register(new WandInteractHandler());
+        NeoForge.EVENT_BUS.register(new NpcCasterTick());
+    }
+
+    private void commonSetup(FMLCommonSetupEvent event) {
+        LOGGER.info("NPC Spellbind loaded");
+    }
+}

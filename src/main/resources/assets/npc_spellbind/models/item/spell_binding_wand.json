@@ -1,0 +1,6 @@
+{
+  "parent": "minecraft:item/handheld",
+  "textures": {
+    "layer0": "npc_spellbind:item/spell_binding_wand"
+  }
+}
