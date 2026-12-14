@@ -50,12 +50,6 @@ Getting started
 
 1. Give an NPC a Spell Binding Wand
 
-You can craft the Spell Binding Wand using an amethyst shard, a stick, and a blaze rod.
-
-For testing, you can also use:
-
-/give @s npc_spellbind:spell_binding_wand
-
 2. Open the NPC's spell menu
 
 Hold the Spell Binding Wand and right-click an EasyNPC character. This opens that NPC's spell menu.
