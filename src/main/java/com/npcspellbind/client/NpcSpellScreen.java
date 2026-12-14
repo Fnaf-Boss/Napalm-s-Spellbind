@@ -3,6 +3,7 @@ package com.npcspellbind.client;
 import com.npcspellbind.NpcSpellMenu;
 import com.npcspellbind.NpcSpellStore;
 import com.npcspellbind.SpellSlotType;
+import com.npcspellbind.network.NpcSetBehaviorPacket;
 import com.npcspellbind.network.NpcSetRangePacket;
 
 import net.minecraft.client.gui.GuiGraphics;
@@ -32,7 +33,33 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
 
     private static final long RANGE_CONFIRMATION_TIMEOUT_MS = 5000L;
 
+    private static final int BEHAVIOR_PANEL_X = 16;
+    private static final int BEHAVIOR_PANEL_WIDTH = 388;
+    private static final int BEHAVIOR_PANEL_HEIGHT = 60;
+    private static final int FIRST_BEHAVIOR_PANEL_Y = 64;
+    private static final int SECOND_BEHAVIOR_PANEL_Y = 133;
+
+    private static final int BEHAVIOR_BUTTON_WIDTH = 300;
+    private static final int BEHAVIOR_BUTTON_HEIGHT = 18;
+    private static final int BEHAVIOR_BUTTON_X =
+            BEHAVIOR_PANEL_X + (BEHAVIOR_PANEL_WIDTH - BEHAVIOR_BUTTON_WIDTH) / 2;
+    private static final int BEHAVIOR_BUTTON_Y =
+            (BEHAVIOR_PANEL_HEIGHT - BEHAVIOR_BUTTON_HEIGHT) / 2;
+
+    private enum Tab {
+        SPELLS,
+        BEHAVIOR
+    }
+
+    private Tab activeTab = Tab.SPELLS;
+
     private EditBox rangeField;
+    private Button rangeApplyButton;
+    private Button spellsTabButton;
+    private Button behaviorTabButton;
+    private Button cancelOnDamageButton;
+    private Button standStillButton;
+
     private Integer pendingRange;
     private long pendingRangeDeadline;
 
@@ -49,6 +76,16 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     protected void init() {
         super.init();
 
+        spellsTabButton = addRenderableWidget(Button.builder(
+                Component.literal("Spells"),
+                button -> setActiveTab(Tab.SPELLS)
+        ).bounds(leftPos + 12, topPos + 22, 90, 20).build());
+
+        behaviorTabButton = addRenderableWidget(Button.builder(
+                Component.literal("Behavior"),
+                button -> setActiveTab(Tab.BEHAVIOR)
+        ).bounds(leftPos + 106, topPos + 22, 90, 20).build());
+
         int panelX = leftPos + NpcSpellMenu.RANGE_PANEL_X;
         int panelY = topPos + NpcSpellMenu.RANGE_PANEL_Y;
 
@@ -64,10 +101,63 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         rangeField.setFilter(value -> value.isEmpty() || value.matches("[0-9]{0,3}"));
         rangeField.setValue(Integer.toString(menu.getRange()));
 
-        addRenderableWidget(Button.builder(
+        rangeApplyButton = addRenderableWidget(Button.builder(
                 Component.literal("Apply"),
                 button -> submitRange()
         ).bounds(panelX + 119, panelY + 31, 64, 20).build());
+
+        cancelOnDamageButton = addRenderableWidget(Button.builder(
+                Component.literal("[ ] Taking damage cancels spellcasting"),
+                button -> PacketDistributor.sendToServer(new NpcSetBehaviorPacket(
+                        NpcSetBehaviorPacket.CANCEL_ON_DAMAGE,
+                        !menu.cancelsCastingOnDamage()
+                ))
+        ).bounds(
+                leftPos + BEHAVIOR_BUTTON_X,
+                topPos + FIRST_BEHAVIOR_PANEL_Y + BEHAVIOR_BUTTON_Y,
+                BEHAVIOR_BUTTON_WIDTH,
+                BEHAVIOR_BUTTON_HEIGHT
+        ).build());
+
+        standStillButton = addRenderableWidget(Button.builder(
+                Component.literal("[ ] Stand still while spellcasting"),
+                button -> PacketDistributor.sendToServer(new NpcSetBehaviorPacket(
+                        NpcSetBehaviorPacket.STAND_STILL_WHILE_CASTING,
+                        !menu.standsStillWhileCasting()
+                ))
+        ).bounds(
+                leftPos + BEHAVIOR_BUTTON_X,
+                topPos + SECOND_BEHAVIOR_PANEL_Y + BEHAVIOR_BUTTON_Y,
+                BEHAVIOR_BUTTON_WIDTH,
+                BEHAVIOR_BUTTON_HEIGHT
+        ).build());
+
+        setActiveTab(Tab.SPELLS);
+    }
+
+    private void setActiveTab(Tab tab) {
+        activeTab = tab;
+        menu.setSpellSlotsActive(tab == Tab.SPELLS);
+
+        if (spellsTabButton != null) {
+            spellsTabButton.active = tab != Tab.SPELLS;
+        }
+        if (behaviorTabButton != null) {
+            behaviorTabButton.active = tab != Tab.BEHAVIOR;
+        }
+
+        if (rangeField != null) {
+            rangeField.visible = tab == Tab.SPELLS;
+        }
+        if (rangeApplyButton != null) {
+            rangeApplyButton.visible = tab == Tab.SPELLS;
+        }
+        if (cancelOnDamageButton != null) {
+            cancelOnDamageButton.visible = tab == Tab.BEHAVIOR;
+        }
+        if (standStillButton != null) {
+            standStillButton.visible = tab == Tab.BEHAVIOR;
+        }
     }
 
     private void submitRange() {
@@ -93,7 +183,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     }
 
     private void synchronizeRangeField() {
-        if (rangeField == null) {
+        if (rangeField == null || activeTab != Tab.SPELLS) {
             return;
         }
 
@@ -115,6 +205,22 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         }
     }
 
+    private void updateBehaviorLabels() {
+        if (cancelOnDamageButton != null) {
+            String prefix = menu.cancelsCastingOnDamage() ? "[x] " : "[ ] ";
+            cancelOnDamageButton.setMessage(Component.literal(
+                    prefix + "Taking damage cancels spellcasting"
+            ));
+        }
+
+        if (standStillButton != null) {
+            String prefix = menu.standsStillWhileCasting() ? "[x] " : "[ ] ";
+            standStillButton.setMessage(Component.literal(
+                    prefix + "Stand still while spellcasting"
+            ));
+        }
+    }
+
     @Override
     protected void renderBg(GuiGraphics gfx, float partialTick, int mouseX, int mouseY) {
         int x = leftPos;
@@ -131,23 +237,44 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         gfx.fill(x + imageWidth - 3, y + 1, x + imageWidth - 1, y + imageHeight - 1, EDGE_SHADOW);
         gfx.fill(x + 1, y + imageHeight - 3, x + imageWidth - 1, y + imageHeight - 1, EDGE_SHADOW);
 
-        for (Slot slot : menu.slots) {
-            drawSlotFrame(gfx, x + slot.x, y + slot.y);
+        if (activeTab == Tab.SPELLS) {
+            for (Slot slot : menu.slots) {
+                drawSlotFrame(gfx, x + slot.x, y + slot.y);
+            }
+
+            drawPanel(
+                    gfx,
+                    x + NpcSpellMenu.RANGE_PANEL_X,
+                    y + NpcSpellMenu.RANGE_PANEL_Y,
+                    NpcSpellMenu.RANGE_PANEL_WIDTH,
+                    NpcSpellMenu.RANGE_PANEL_HEIGHT
+            );
+        } else {
+            drawPanel(
+                    gfx,
+                    x + BEHAVIOR_PANEL_X,
+                    y + FIRST_BEHAVIOR_PANEL_Y,
+                    BEHAVIOR_PANEL_WIDTH,
+                    BEHAVIOR_PANEL_HEIGHT
+            );
+
+            drawPanel(
+                    gfx,
+                    x + BEHAVIOR_PANEL_X,
+                    y + SECOND_BEHAVIOR_PANEL_Y,
+                    BEHAVIOR_PANEL_WIDTH,
+                    BEHAVIOR_PANEL_HEIGHT
+            );
         }
+    }
 
-        int panelX = x + NpcSpellMenu.RANGE_PANEL_X;
-        int panelY = y + NpcSpellMenu.RANGE_PANEL_Y;
-        int panelWidth = NpcSpellMenu.RANGE_PANEL_WIDTH;
-        int panelHeight = NpcSpellMenu.RANGE_PANEL_HEIGHT;
-
-        gfx.fill(panelX, panelY, panelX + panelWidth, panelY + panelHeight, PANEL);
-        gfx.fill(panelX, panelY, panelX + panelWidth, panelY + 1, EDGE_BLACK);
-        gfx.fill(panelX, panelY, panelX + 1, panelY + panelHeight, EDGE_BLACK);
-        gfx.fill(panelX + 1, panelY + 1, panelX + panelWidth - 1, panelY + 2, EDGE_WHITE);
-        gfx.fill(panelX + panelWidth - 2, panelY + 1, panelX + panelWidth - 1,
-                panelY + panelHeight - 1, EDGE_SHADOW);
-        gfx.fill(panelX + 1, panelY + panelHeight - 2, panelX + panelWidth - 1,
-                panelY + panelHeight - 1, EDGE_SHADOW);
+    private static void drawPanel(GuiGraphics gfx, int x, int y, int width, int height) {
+        gfx.fill(x, y, x + width, y + height, PANEL);
+        gfx.fill(x, y, x + width, y + 1, EDGE_BLACK);
+        gfx.fill(x, y, x + 1, y + height, EDGE_BLACK);
+        gfx.fill(x + 1, y + 1, x + width - 1, y + 2, EDGE_WHITE);
+        gfx.fill(x + width - 2, y + 1, x + width - 1, y + height - 1, EDGE_SHADOW);
+        gfx.fill(x + 1, y + height - 2, x + width - 1, y + height - 1, EDGE_SHADOW);
     }
 
     private static void drawSlotFrame(GuiGraphics gfx, int x, int y) {
@@ -161,6 +288,8 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     @Override
     public void render(GuiGraphics gfx, int mouseX, int mouseY, float partialTick) {
         synchronizeRangeField();
+        updateBehaviorLabels();
+
         super.render(gfx, mouseX, mouseY, partialTick);
         renderTooltip(gfx, mouseX, mouseY);
     }
@@ -168,28 +297,51 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     @Override
     protected void renderLabels(GuiGraphics gfx, int mouseX, int mouseY) {
         gfx.drawString(font, title, 8, 6, TEXT, false);
-        gfx.drawString(font, Component.translatable("container.inventory"),
-                inventoryLabelX, inventoryLabelY, TEXT, false);
 
-        SpellSlotType[] types = SpellSlotType.values();
-        for (int i = 0; i < types.length; i++) {
-            String name = types[i].name().toLowerCase(Locale.ROOT);
-            String label = Character.toUpperCase(name.charAt(0)) + name.substring(1);
-            int centerX = NpcSpellMenu.SLOT_X_START + i * NpcSpellMenu.SLOT_DX + 9;
-            int labelY = NpcSpellMenu.SLOT_Y - font.lineHeight;
+        if (activeTab == Tab.SPELLS) {
+            gfx.drawString(
+                    font,
+                    Component.translatable("container.inventory"),
+                    inventoryLabelX,
+                    inventoryLabelY,
+                    TEXT,
+                    false
+            );
 
-            gfx.drawString(font, label, centerX - font.width(label) / 2, labelY, TEXT, false);
+            SpellSlotType[] types = SpellSlotType.values();
+            for (int i = 0; i < types.length; i++) {
+                String name = types[i].name().toLowerCase(Locale.ROOT);
+                String label = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+                int centerX = NpcSpellMenu.SLOT_X_START + i * NpcSpellMenu.SLOT_DX + 9;
+                int labelY = NpcSpellMenu.SLOT_Y - font.lineHeight;
+
+                gfx.drawString(font, label, centerX - font.width(label) / 2, labelY, TEXT, false);
+            }
+
+            gfx.drawString(
+                    font,
+                    "Range (1-128):",
+                    NpcSpellMenu.RANGE_PANEL_X + 12,
+                    NpcSpellMenu.RANGE_PANEL_Y + 12,
+                    TEXT,
+                    false
+            );
+            gfx.drawString(
+                    font,
+                    "blocks",
+                    NpcSpellMenu.RANGE_PANEL_X + 80,
+                    NpcSpellMenu.RANGE_PANEL_Y + 37,
+                    TEXT,
+                    false
+            );
         }
-
-        gfx.drawString(font, "Range (1-128):", NpcSpellMenu.RANGE_PANEL_X + 12,
-                NpcSpellMenu.RANGE_PANEL_Y + 12, TEXT, false);
-        gfx.drawString(font, "blocks", NpcSpellMenu.RANGE_PANEL_X + 80,
-                NpcSpellMenu.RANGE_PANEL_Y + 37, TEXT, false);
     }
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
-        if (rangeField != null && rangeField.isFocused()
+        if (activeTab == Tab.SPELLS
+                && rangeField != null
+                && rangeField.isFocused()
                 && (keyCode == GLFW.GLFW_KEY_ENTER || keyCode == GLFW.GLFW_KEY_KP_ENTER)) {
             submitRange();
             return true;

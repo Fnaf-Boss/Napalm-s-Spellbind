@@ -4,5 +4,6 @@
   "gui.npc_spellbind.title": "NPC Spells: %s",
   "gui.npc_spellbind.hint": "Hold a scroll on your cursor, then click its slot",
   "gui.npc_spellbind.range_label": "Range",
-  "gui.npc_spellbind.range": "Range"
+  "gui.npc_spellbind.range": "Range",
+  "npc_spellbind.configuration.allow_summon_recasting": "Allow NPCs to recast summon spells"
 }

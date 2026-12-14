@@ -119,7 +119,7 @@ public enum SpellSlotType {
         }
 
         if (p.contains("summon") || p.contains("raise_")
-                || p.contains("scapegoat") || p.contains("wololo")
+                || p.contains("scapegoat") || p.contains("wololo") || p.contains("conjure")
                 || p.contains("minion")) {
             return SUMMON;
         }

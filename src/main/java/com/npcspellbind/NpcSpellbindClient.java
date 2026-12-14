@@ -7,7 +7,6 @@ import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.common.EventBusSubscriber.Bus;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.RegisterMenuScreensEvent;
 import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
@@ -15,8 +14,8 @@ import net.neoforged.neoforge.network.event.RegisterPayloadHandlersEvent;
 @Mod(value = NpcSpellbind.MODID, dist = Dist.CLIENT)
 @EventBusSubscriber(
         modid = NpcSpellbind.MODID,
-        value = Dist.CLIENT,
-        bus = Bus.MOD
+        value = Dist.CLIENT
+
 )
 public class NpcSpellbindClient {
 

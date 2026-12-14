@@ -14,6 +14,7 @@ import io.redspace.ironsspellbooks.capabilities.magic.SyncedSpellData;
 import io.redspace.ironsspellbooks.spells.CastingMobAimingData;
 import io.redspace.ironsspellbooks.spells.ender.TeleportSpell;
 import io.redspace.ironsspellbooks.spells.fire.BurningDashSpell;
+import io.redspace.ironsspellbooks.entity.mobs.IMagicSummon;
 
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -30,20 +31,21 @@ import net.minecraft.world.phys.Vec3;
 
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.neoforge.event.entity.EntityLeaveLevelEvent;
+import net.neoforged.neoforge.event.entity.living.LivingDamageEvent;
+import net.neoforged.neoforge.event.server.ServerStoppedEvent;
 import net.neoforged.neoforge.event.tick.EntityTickEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 
 import org.joml.Vector3f;
 
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
 
-/**
- * Handles Easy NPC spellcasting on the server.
- */
 public class NpcCasterTick {
 
     private static final int OFFENSE = SpellSlotType.OFFENSE.ordinal();
@@ -79,12 +81,13 @@ public class NpcCasterTick {
         NonNullList<ItemStack> cachedScrolls;
 
         CasterState(LivingEntity npc) {
-            // MagicData lazily creates a SyncedSpellData with no entity reference.
             magic.setSyncedData(new SyncedSpellData(npc));
         }
     }
 
     private final Map<UUID, CasterState> states = new HashMap<>();
+    private final Map<ServerLevel, Long> summonScanTimes = new HashMap<>();
+    private final Map<ServerLevel, Set<UUID>> summonersWithLivingSummons = new HashMap<>();
 
     @SubscribeEvent
     public void onEntityLeave(EntityLeaveLevelEvent event) {
@@ -93,6 +96,29 @@ public class NpcCasterTick {
 
         if (state != null && entity instanceof LivingEntity npc && state.spell != null) {
             cancelCast(npc, state);
+        }
+    }
+
+    @SubscribeEvent
+    public void onServerStopped(ServerStoppedEvent event) {
+        states.clear();
+        summonScanTimes.clear();
+        summonersWithLivingSummons.clear();
+    }
+
+    @SubscribeEvent
+    public void onLivingDamage(LivingDamageEvent.Post event) {
+        LivingEntity npc = event.getEntity();
+
+        if (npc.level().isClientSide
+                || !NpcSpellStore.isEasyNPC(npc)
+                || !NpcSpellBehavior.cancelsCastingOnDamage(npc)) {
+            return;
+        }
+
+        CasterState state = states.get(npc.getUUID());
+        if (state != null && state.spell != null) {
+            cancelCast(npc, state, true);
         }
     }
 
@@ -231,6 +257,12 @@ public class NpcCasterTick {
                 || slot >= state.cooldowns.length
                 || slot >= scrolls.size()
                 || state.cooldowns[slot] > 0) {
+            return false;
+        }
+
+        if (slot == SUMMON
+                && !NpcSpellConfig.ALLOW_SUMMON_RECASTING.get()
+                && hasLivingSummons(npc)) {
             return false;
         }
 
@@ -438,17 +470,17 @@ public class NpcCasterTick {
             return;
         }
 
-        if (npc instanceof Mob mob) {
-            var navigation = mob.getNavigation();
-            if (navigation != null) {
-                navigation.stop();
+        if (NpcSpellBehavior.standsStillWhileCasting(npc)) {
+            if (npc instanceof Mob mob) {
+                mob.getNavigation().stop();
             }
+
+            Vec3 movement = npc.getDeltaMovement();
+            npc.setDeltaMovement(0.0, movement.y, 0.0);
         }
 
         int remaining = state.magic.getCastDurationRemaining();
 
-        // Continuous spells pulse at the start of each ten-tick interval,
-        // including the final pulse when the remaining duration reaches zero.
         if (state.castType == CastType.CONTINUOUS && remaining % 10 == 0) {
             try {
                 spell.onCast(npc.level(), state.spellLevel, npc, CastSource.MOB, state.magic);
@@ -517,7 +549,6 @@ public class NpcCasterTick {
         try {
             spawnChargeAura(npc, spell);
         } catch (RuntimeException exception) {
-            // Charging particles are cosmetic; a particle failure must not cancel the spell.
             NpcSpellbind.LOGGER.debug(
                     "Could not spawn charging particles for NPC {}",
                     npc.getUUID(),
@@ -623,12 +654,19 @@ public class NpcCasterTick {
     }
 
     private void cancelCast(LivingEntity npc, CasterState state) {
+        cancelCast(npc, state, false);
+    }
+
+    private void cancelCast(LivingEntity npc, CasterState state, boolean applySpellCooldown) {
         AbstractSpell spell = state.spell;
         if (spell != null) {
             int slot = state.spellSlot;
             completeSpell(npc, state, spell, state.spellLevel, true);
+
             if (slot >= 0 && slot < state.cooldowns.length) {
-                state.cooldowns[slot] = 40;
+                state.cooldowns[slot] = applySpellCooldown
+                        ? cooldownFor(npc, spell)
+                        : 40;
             }
         } else {
             state.magic.resetCastingState();
@@ -748,6 +786,35 @@ public class NpcCasterTick {
         }
     }
 
+    private boolean hasLivingSummons(LivingEntity npc) {
+        if (!(npc.level() instanceof ServerLevel serverLevel)) {
+            return false;
+        }
+
+        long gameTime = serverLevel.getGameTime();
+        Long lastScan = summonScanTimes.get(serverLevel);
+
+        if (lastScan == null || gameTime - lastScan >= 20) {
+            Set<UUID> ownersWithSummons = new HashSet<>();
+
+            for (Entity entity : serverLevel.getAllEntities()) {
+                if (entity.isAlive() && entity instanceof IMagicSummon summon) {
+                    Entity owner = summon.getSummoner();
+
+                    if (owner instanceof LivingEntity livingOwner
+                            && livingOwner.level() == serverLevel) {
+                        ownersWithSummons.add(livingOwner.getUUID());
+                    }
+                }
+            }
+
+            summonersWithLivingSummons.put(serverLevel, ownersWithSummons);
+            summonScanTimes.put(serverLevel, gameTime);
+        }
+
+        return summonersWithLivingSummons.getOrDefault(serverLevel, Set.of())
+                .contains(npc.getUUID());
+    }
     private int cooldownFor(LivingEntity npc, AbstractSpell spell) {
         return Math.max(
                 60,

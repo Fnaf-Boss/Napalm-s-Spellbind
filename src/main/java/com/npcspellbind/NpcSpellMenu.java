@@ -1,5 +1,7 @@
 package com.npcspellbind;
 
+import com.npcspellbind.network.NpcSetBehaviorPacket;
+
 import net.minecraft.core.NonNullList;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
@@ -17,18 +19,18 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 public class NpcSpellMenu extends AbstractContainerMenu {
 
     public static final int IMAGE_WIDTH = 420;
-    public static final int IMAGE_HEIGHT = 213;
+    public static final int IMAGE_HEIGHT = 239;
 
     public static final int SLOT_X_START = 57;
     public static final int SLOT_DX = 72;
-    public static final int SLOT_Y = 38;
+    public static final int SLOT_Y = 62;
 
     public static final int INV_X = 14;
-    public static final int INV_Y = 105;
-    public static final int HOTBAR_Y = 163;
+    public static final int INV_Y = 129;
+    public static final int HOTBAR_Y = 187;
 
     public static final int RANGE_PANEL_X = 205;
-    public static final int RANGE_PANEL_Y = 103;
+    public static final int RANGE_PANEL_Y = 127;
     public static final int RANGE_PANEL_WIDTH = 195;
     public static final int RANGE_PANEL_HEIGHT = 87;
 
@@ -40,8 +42,11 @@ public class NpcSpellMenu extends AbstractContainerMenu {
     private final int npcEntityId;
     private final ItemStackHandler spellSlots;
     private final DataSlot rangeData;
+    private final DataSlot cancelOnDamageData;
+    private final DataSlot standStillData;
 
     private boolean loadingStoredItems;
+    private boolean spellSlotsActive = true;
 
     public NpcSpellMenu(
             MenuType<?> type,
@@ -81,15 +86,46 @@ public class NpcSpellMenu extends AbstractContainerMenu {
 
                 @Override
                 public void set(int value) {
-                    // The server owns this value; clients only receive it.
                 }
             };
         }
+
+        this.cancelOnDamageData = createBehaviorDataSlot(true);
+        this.standStillData = createBehaviorDataSlot(false);
+
         addDataSlot(this.rangeData);
+        addDataSlot(this.cancelOnDamageData);
+        addDataSlot(this.standStillData);
 
         loadStoredItems();
         addNpcSlots();
         addPlayerInventory(inventory);
+    }
+
+    private DataSlot createBehaviorDataSlot(boolean cancelOnDamage) {
+        if (player.level().isClientSide) {
+            return DataSlot.standalone();
+        }
+
+        return new DataSlot() {
+            @Override
+            public int get() {
+                LivingEntity npc = NpcSpellMenu.this.resolveNpc();
+                if (npc == null) {
+                    return 0;
+                }
+
+                boolean enabled = cancelOnDamage
+                        ? NpcSpellBehavior.cancelsCastingOnDamage(npc)
+                        : NpcSpellBehavior.standsStillWhileCasting(npc);
+
+                return enabled ? 1 : 0;
+            }
+
+            @Override
+            public void set(int value) {
+            }
+        };
     }
 
     private void loadStoredItems() {
@@ -116,7 +152,12 @@ public class NpcSpellMenu extends AbstractContainerMenu {
                     slot,
                     SLOT_X_START + slot * SLOT_DX,
                     SLOT_Y
-            ));
+            ) {
+                @Override
+                public boolean isActive() {
+                    return NpcSpellMenu.this.spellSlotsActive;
+                }
+            });
         }
     }
 
@@ -128,7 +169,12 @@ public class NpcSpellMenu extends AbstractContainerMenu {
                         column + row * 9 + 9,
                         INV_X + column * 18,
                         INV_Y + row * 18
-                ));
+                ) {
+                    @Override
+                    public boolean isActive() {
+                        return NpcSpellMenu.this.spellSlotsActive;
+                    }
+                });
             }
         }
 
@@ -138,12 +184,29 @@ public class NpcSpellMenu extends AbstractContainerMenu {
                     column,
                     INV_X + column * 18,
                     HOTBAR_Y
-            ));
+            ) {
+                @Override
+                public boolean isActive() {
+                    return NpcSpellMenu.this.spellSlotsActive;
+                }
+            });
         }
+    }
+
+    public void setSpellSlotsActive(boolean active) {
+        spellSlotsActive = active;
     }
 
     public int getRange() {
         return NpcSpellStore.clampRange(rangeData.get());
+    }
+
+    public boolean cancelsCastingOnDamage() {
+        return cancelOnDamageData.get() != 0;
+    }
+
+    public boolean standsStillWhileCasting() {
+        return standStillData.get() != 0;
     }
 
     public void setRangeFromClient(Player sender, int requestedRange) {
@@ -170,8 +233,37 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         broadcastChanges();
     }
 
+    public void setBehaviorFromClient(Player sender, int option, boolean enabled) {
+        if (!sender.getUUID().equals(player.getUUID())
+                || sender.level().isClientSide
+                || sender.containerMenu != this) {
+            return;
+        }
+
+        if (!stillValid(sender)) {
+            return;
+        }
+
+        LivingEntity npc = resolveNpc();
+        if (npc == null || !npc.isAlive() || !NpcSpellStore.isEasyNPC(npc)) {
+            return;
+        }
+
+        if (option == NpcSetBehaviorPacket.CANCEL_ON_DAMAGE) {
+            NpcSpellBehavior.setCancelOnDamage(npc, enabled);
+        } else if (option == NpcSetBehaviorPacket.STAND_STILL_WHILE_CASTING) {
+            NpcSpellBehavior.setStandStillWhileCasting(npc, enabled);
+        } else {
+            return;
+        }
+
+        broadcastChanges();
+    }
+
     public static boolean isValidForSlot(int slot, ItemStack stack) {
-        if (slot < 0 || slot >= SLOT_TYPES.length || stack.isEmpty() || !NpcSpellStore.isScroll(stack)) {
+        if (slot < 0 || slot >= SLOT_TYPES.length
+                || stack.isEmpty()
+                || !NpcSpellStore.isScroll(stack)) {
             return false;
         }
 

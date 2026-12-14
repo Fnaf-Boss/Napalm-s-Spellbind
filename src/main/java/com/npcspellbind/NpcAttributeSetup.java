@@ -7,12 +7,12 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.fml.common.EventBusSubscriber.Bus;
+
 import net.neoforged.neoforge.event.entity.EntityAttributeModificationEvent;
 
 import java.util.List;
 
-@EventBusSubscriber(modid = NpcSpellbind.MODID, bus = Bus.MOD)
+@EventBusSubscriber(modid = NpcSpellbind.MODID)
 public class NpcAttributeSetup {
 
     private static final List<Holder<Attribute>> IRON_ATTRIBUTES = List.of(
