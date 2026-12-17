@@ -17,6 +17,7 @@ public record NpcSetBehaviorPacket(int option, boolean enabled) implements Custo
 
     public static final int CANCEL_ON_DAMAGE = 0;
     public static final int STAND_STILL_WHILE_CASTING = 1;
+    public static final int RESET_SUMMONS_ON_RECAST = 2;
 
     public static final Type<NpcSetBehaviorPacket> TYPE = new Type<>(
             ResourceLocation.fromNamespaceAndPath(NpcSpellbind.MODID, "set_behavior")

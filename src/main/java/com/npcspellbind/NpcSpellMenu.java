@@ -19,7 +19,7 @@ import net.neoforged.neoforge.items.SlotItemHandler;
 public class NpcSpellMenu extends AbstractContainerMenu {
 
     public static final int IMAGE_WIDTH = 420;
-    public static final int IMAGE_HEIGHT = 239;
+    public static final int IMAGE_HEIGHT = 275;
 
     public static final int SLOT_X_START = 57;
     public static final int SLOT_DX = 72;
@@ -44,6 +44,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
     private final DataSlot rangeData;
     private final DataSlot cancelOnDamageData;
     private final DataSlot standStillData;
+    private final DataSlot resetSummonsData;
 
     private boolean loadingStoredItems;
     private boolean spellSlotsActive = true;
@@ -90,19 +91,26 @@ public class NpcSpellMenu extends AbstractContainerMenu {
             };
         }
 
-        this.cancelOnDamageData = createBehaviorDataSlot(true);
-        this.standStillData = createBehaviorDataSlot(false);
+        this.cancelOnDamageData =
+                createBehaviorDataSlot(NpcSetBehaviorPacket.CANCEL_ON_DAMAGE);
+
+        this.standStillData =
+                createBehaviorDataSlot(NpcSetBehaviorPacket.STAND_STILL_WHILE_CASTING);
+
+        this.resetSummonsData =
+                createBehaviorDataSlot(NpcSetBehaviorPacket.RESET_SUMMONS_ON_RECAST);
 
         addDataSlot(this.rangeData);
         addDataSlot(this.cancelOnDamageData);
         addDataSlot(this.standStillData);
+        addDataSlot(this.resetSummonsData);
 
         loadStoredItems();
         addNpcSlots();
         addPlayerInventory(inventory);
     }
 
-    private DataSlot createBehaviorDataSlot(boolean cancelOnDamage) {
+    private DataSlot createBehaviorDataSlot(int option) {
         if (player.level().isClientSide) {
             return DataSlot.standalone();
         }
@@ -111,13 +119,23 @@ public class NpcSpellMenu extends AbstractContainerMenu {
             @Override
             public int get() {
                 LivingEntity npc = NpcSpellMenu.this.resolveNpc();
+
                 if (npc == null) {
                     return 0;
                 }
 
-                boolean enabled = cancelOnDamage
-                        ? NpcSpellBehavior.cancelsCastingOnDamage(npc)
-                        : NpcSpellBehavior.standsStillWhileCasting(npc);
+                boolean enabled = switch (option) {
+                    case NpcSetBehaviorPacket.CANCEL_ON_DAMAGE ->
+                            NpcSpellBehavior.cancelsCastingOnDamage(npc);
+
+                    case NpcSetBehaviorPacket.STAND_STILL_WHILE_CASTING ->
+                            NpcSpellBehavior.standsStillWhileCasting(npc);
+
+                    case NpcSetBehaviorPacket.RESET_SUMMONS_ON_RECAST ->
+                            NpcSpellBehavior.resetsSummonsOnRecast(npc);
+
+                    default -> false;
+                };
 
                 return enabled ? 1 : 0;
             }
@@ -130,12 +148,14 @@ public class NpcSpellMenu extends AbstractContainerMenu {
 
     private void loadStoredItems() {
         LivingEntity npc = resolveNpc();
+
         if (npc == null || !NpcSpellStore.isEasyNPC(npc)) {
             return;
         }
 
         NonNullList<ItemStack> stored = NpcSpellStore.readScrolls(npc);
         loadingStoredItems = true;
+
         try {
             for (int slot = 0; slot < NPC_SLOT_COUNT; slot++) {
                 spellSlots.setStackInSlot(slot, stored.get(slot).copy());
@@ -209,6 +229,10 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         return standStillData.get() != 0;
     }
 
+    public boolean resetsSummonsOnRecast() {
+        return resetSummonsData.get() != 0;
+    }
+
     public void setRangeFromClient(Player sender, int requestedRange) {
         if (!sender.getUUID().equals(player.getUUID())
                 || sender.level().isClientSide
@@ -221,6 +245,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         }
 
         LivingEntity npc = resolveNpc();
+
         if (npc == null || !npc.isAlive() || !NpcSpellStore.isEasyNPC(npc)) {
             NpcSpellbind.LOGGER.debug(
                     "Ignored range update for unavailable Easy NPC entity {}",
@@ -245,6 +270,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         }
 
         LivingEntity npc = resolveNpc();
+
         if (npc == null || !npc.isAlive() || !NpcSpellStore.isEasyNPC(npc)) {
             return;
         }
@@ -253,6 +279,8 @@ public class NpcSpellMenu extends AbstractContainerMenu {
             NpcSpellBehavior.setCancelOnDamage(npc, enabled);
         } else if (option == NpcSetBehaviorPacket.STAND_STILL_WHILE_CASTING) {
             NpcSpellBehavior.setStandStillWhileCasting(npc, enabled);
+        } else if (option == NpcSetBehaviorPacket.RESET_SUMMONS_ON_RECAST) {
+            NpcSpellBehavior.setResetSummonsOnRecast(npc, enabled);
         } else {
             return;
         }
@@ -285,11 +313,14 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         }
 
         LivingEntity npc = resolveNpc();
+
         if (npc == null || !npc.isAlive() || !NpcSpellStore.isEasyNPC(npc)) {
             return;
         }
 
-        NonNullList<ItemStack> stored = NonNullList.withSize(NPC_SLOT_COUNT, ItemStack.EMPTY);
+        NonNullList<ItemStack> stored =
+                NonNullList.withSize(NPC_SLOT_COUNT, ItemStack.EMPTY);
+
         for (int slot = 0; slot < NPC_SLOT_COUNT; slot++) {
             stored.set(slot, spellSlots.getStackInSlot(slot).copy());
         }
@@ -306,6 +337,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
     @Override
     public boolean stillValid(Player player) {
         LivingEntity npc = resolveNpc();
+
         if (npc == null) {
             return player.level().isClientSide;
         }
@@ -322,6 +354,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
         }
 
         Slot slot = slots.get(index);
+
         if (!slot.hasItem()) {
             return ItemStack.EMPTY;
         }
@@ -334,6 +367,7 @@ public class NpcSpellMenu extends AbstractContainerMenu {
             moved = moveItemStackTo(stack, NPC_SLOT_COUNT, slots.size(), true);
         } else {
             SpellSlotType type = SpellSlotType.ofScroll(stack);
+
             if (type == null) {
                 return ItemStack.EMPTY;
             }

@@ -11,10 +11,10 @@ import io.redspace.ironsspellbooks.api.spells.ICastData;
 import io.redspace.ironsspellbooks.api.spells.SpellData;
 import io.redspace.ironsspellbooks.api.util.Utils;
 import io.redspace.ironsspellbooks.capabilities.magic.SyncedSpellData;
+import io.redspace.ironsspellbooks.entity.mobs.IMagicSummon;
 import io.redspace.ironsspellbooks.spells.CastingMobAimingData;
 import io.redspace.ironsspellbooks.spells.ender.TeleportSpell;
 import io.redspace.ironsspellbooks.spells.fire.BurningDashSpell;
-import io.redspace.ironsspellbooks.entity.mobs.IMagicSummon;
 
 import net.minecraft.core.NonNullList;
 import net.minecraft.core.particles.DustParticleOptions;
@@ -38,6 +38,7 @@ import net.neoforged.neoforge.network.PacketDistributor;
 
 import org.joml.Vector3f;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -80,6 +81,8 @@ public class NpcCasterTick {
         List<Predicate<LivingEntity>> cachedRules;
         NonNullList<ItemStack> cachedScrolls;
 
+        List<Entity> summonsToReplace = List.of();
+
         CasterState(LivingEntity npc) {
             magic.setSyncedData(new SyncedSpellData(npc));
         }
@@ -117,6 +120,7 @@ public class NpcCasterTick {
         }
 
         CasterState state = states.get(npc.getUUID());
+
         if (state != null && state.spell != null) {
             cancelCast(npc, state, true);
         }
@@ -125,6 +129,7 @@ public class NpcCasterTick {
     @SubscribeEvent
     public void onLivingTick(EntityTickEvent.Post event) {
         Entity entity = event.getEntity();
+
         if (!(entity instanceof LivingEntity npc)
                 || npc.level().isClientSide
                 || !NpcSpellStore.isEasyNPC(npc)) {
@@ -148,6 +153,7 @@ public class NpcCasterTick {
             );
 
             CasterState state = states.get(npc.getUUID());
+
             if (state != null && state.spell != null) {
                 cancelCast(npc, state);
             }
@@ -156,6 +162,7 @@ public class NpcCasterTick {
 
     private void removeCaster(LivingEntity npc) {
         CasterState state = states.remove(npc.getUUID());
+
         if (state != null && state.spell != null) {
             cancelCast(npc, state);
         }
@@ -193,6 +200,7 @@ public class NpcCasterTick {
 
             if (targetStillValid) {
                 LivingEntity threat = threatOf(npc, state.cachedRules);
+
                 if (trySlots(npc, state, state.cachedScrolls, target, threat)) {
                     return;
                 }
@@ -217,6 +225,7 @@ public class NpcCasterTick {
 
         List<Predicate<LivingEntity>> rules =
                 NpcTargetRules.allowedTargetPredicates(npc);
+
         state.cachedRules = rules;
 
         if (rules.isEmpty()) {
@@ -226,6 +235,7 @@ public class NpcCasterTick {
 
         LivingEntity target = pickTarget(npc, state, rules);
         LivingEntity threat = threatOf(npc, rules);
+
         trySlots(npc, state, scrolls, target, threat);
     }
 
@@ -241,6 +251,7 @@ public class NpcCasterTick {
                 return true;
             }
         }
+
         return false;
     }
 
@@ -260,13 +271,8 @@ public class NpcCasterTick {
             return false;
         }
 
-        if (slot == SUMMON
-                && !NpcSpellConfig.ALLOW_SUMMON_RECASTING.get()
-                && hasLivingSummons(npc)) {
-            return false;
-        }
-
         ItemStack scroll = scrolls.get(slot);
+
         if (scroll.isEmpty()
                 || !NpcSpellStore.isScroll(scroll)
                 || SpellSlotType.ofScroll(scroll) != SLOT_TYPES[slot]
@@ -275,24 +281,26 @@ public class NpcCasterTick {
         }
 
         SpellData data = SpellSlotType.spellOf(scroll);
+
         if (data == null || data.getSpell() == null) {
             return false;
         }
 
         AbstractSpell spell = data.getSpell();
-        int spellLevel;
 
-        try {
-            spellLevel = spell.getLevelFor(data.getLevel(), npc);
-        } catch (RuntimeException exception) {
-            NpcSpellbind.LOGGER.error(
-                    "Could not calculate the level of spell {} for NPC {}",
-                    spell.getSpellId(),
-                    npc.getUUID(),
-                    exception
-            );
-            state.cooldowns[slot] = 40;
-            return false;
+        boolean resetSummons = slot == SUMMON
+                && NpcSpellBehavior.resetsSummonsOnRecast(npc);
+
+        boolean hasOwnedSummons = false;
+
+        if (slot == SUMMON
+                && (!NpcSpellConfig.ALLOW_SUMMON_RECASTING.get() || resetSummons)) {
+
+            hasOwnedSummons = hasLivingSummons(npc);
+
+            if (!NpcSpellConfig.ALLOW_SUMMON_RECASTING.get() && hasOwnedSummons) {
+                return false;
+            }
         }
 
         LivingEntity castTarget = target;
@@ -306,18 +314,35 @@ public class NpcCasterTick {
         } else if (slot == ESCAPE) {
             shouldCast = threat != null
                     && (threat.distanceToSqr(npc) < 36.0 || wasRecentlyHurt(npc));
+
             castTarget = threat;
         } else if (slot == SUPPORT) {
             shouldCast = npc.getHealth() < npc.getMaxHealth() * 0.9f || target != null;
             castTarget = null;
         } else if (slot == SUMMON) {
-            shouldCast = target != null && alliedMinionCount(npc) < 3;
+            shouldCast = target != null;
             castTarget = null;
         } else {
             return false;
         }
 
         if (!shouldCast) {
+            return false;
+        }
+
+        int spellLevel;
+
+        try {
+            spellLevel = spell.getLevelFor(data.getLevel(), npc);
+        } catch (RuntimeException exception) {
+            NpcSpellbind.LOGGER.error(
+                    "Could not calculate the level of spell {} for NPC {}",
+                    spell.getSpellId(),
+                    npc.getUUID(),
+                    exception
+            );
+
+            state.cooldowns[slot] = 40;
             return false;
         }
 
@@ -347,12 +372,14 @@ public class NpcCasterTick {
                     npc.getUUID(),
                     exception
             );
+
             state.cooldowns[slot] = 40;
             return false;
         }
 
         int castTime;
         CastType castType;
+
         try {
             castTime = spell.getEffectiveCastTime(spellLevel, npc);
             castType = spell.getCastType();
@@ -363,9 +390,15 @@ public class NpcCasterTick {
                     npc.getUUID(),
                     exception
             );
+
             state.cooldowns[slot] = 40;
             return false;
         }
+
+        List<Entity> previousSummons = slot == SUMMON
+                && NpcSpellBehavior.resetsSummonsOnRecast(npc)
+                ? getOwnedSummons(npc)
+                : List.of();
 
         try {
             state.magic.initiateCast(
@@ -406,6 +439,7 @@ public class NpcCasterTick {
 
         if (castTime <= 0 || castType == CastType.INSTANT) {
             boolean castSucceeded = true;
+
             try {
                 spell.onCast(level, spellLevel, npc, CastSource.MOB, state.magic);
             } catch (RuntimeException exception) {
@@ -415,6 +449,7 @@ public class NpcCasterTick {
                         npc.getUUID(),
                         exception
                 );
+
                 castSucceeded = false;
             }
 
@@ -426,9 +461,14 @@ public class NpcCasterTick {
                     !castSucceeded
             );
 
+            if (slot == SUMMON && castSucceeded && completed) {
+                removePreviousSummons(npc, previousSummons);
+            }
+
             state.cooldowns[slot] = castSucceeded && completed
                     ? cooldownFor(npc, spell)
                     : 40;
+
             return true;
         }
 
@@ -439,6 +479,7 @@ public class NpcCasterTick {
         state.channelTicks = 0;
         state.targetEntityId = target == null ? -1 : target.getId();
         state.wasShiftKeyDown = npc.isShiftKeyDown();
+        state.summonsToReplace = previousSummons;
 
         if (target != null) {
             state.targetX = target.getX();
@@ -461,6 +502,7 @@ public class NpcCasterTick {
 
     private void progressChannel(LivingEntity npc, CasterState state) {
         AbstractSpell spell = state.spell;
+
         if (spell == null) {
             return;
         }
@@ -491,6 +533,7 @@ public class NpcCasterTick {
                         npc.getUUID(),
                         exception
                 );
+
                 cancelCast(npc, state);
                 return;
             }
@@ -509,7 +552,10 @@ public class NpcCasterTick {
                 LivingEntity aimTarget = targetById(npc, state.targetEntityId);
 
                 if (castData instanceof CastingMobAimingData aim && aimTarget != null) {
-                    aim.updateAim(aimTarget, state.channelTicks % 20 == 0 ? 1.0f : 0.35f);
+                    aim.updateAim(
+                            aimTarget,
+                            state.channelTicks % 20 == 0 ? 1.0f : 0.35f
+                    );
                 }
 
                 spell.onServerCastTick(
@@ -525,6 +571,7 @@ public class NpcCasterTick {
                         npc.getUUID(),
                         exception
                 );
+
                 cancelCast(npc, state);
                 return;
             }
@@ -536,12 +583,15 @@ public class NpcCasterTick {
         }
 
         LivingEntity target = targetById(npc, state.targetEntityId);
+
         if (target != null) {
             faceTarget(npc, target);
         }
 
         state.channelTicks++;
+
         int swingInterval = state.castType == CastType.LONG ? 20 : 10;
+
         if (state.channelTicks % swingInterval == 0) {
             npc.swing(InteractionHand.MAIN_HAND, true);
         }
@@ -597,6 +647,7 @@ public class NpcCasterTick {
 
         for (int i = 0; i < 24; i++) {
             Vec3 randomness = Utils.getRandomVec3(0.15f * i).multiply(1, 0, 1);
+
             Vec3 candidate = target.position().subtract(
                     new Vec3(0, 0, distance / (float) (i / 7 + 1)).yRot(
                             -(target.getYRot() + i * 45) * Mth.DEG_TO_RAD
@@ -623,11 +674,13 @@ public class NpcCasterTick {
         int slot = state.spellSlot;
 
         LivingEntity target = targetById(npc, state.targetEntityId);
+
         if (target != null) {
             faceTarget(npc, target);
         }
 
         boolean castSucceeded = true;
+
         if (state.castType == CastType.LONG || state.castType == CastType.INSTANT) {
             try {
                 spell.onCast(npc.level(), spellLevel, npc, CastSource.MOB, state.magic);
@@ -638,11 +691,17 @@ public class NpcCasterTick {
                         npc.getUUID(),
                         exception
                 );
+
                 castSucceeded = false;
             }
         }
 
         boolean completed = completeSpell(npc, state, spell, spellLevel, !castSucceeded);
+
+        if (slot == SUMMON && castSucceeded && completed) {
+            removePreviousSummons(npc, state.summonsToReplace);
+        }
+
         if (slot >= 0 && slot < state.cooldowns.length) {
             state.cooldowns[slot] = castSucceeded && completed
                     ? cooldownFor(npc, spell)
@@ -657,10 +716,16 @@ public class NpcCasterTick {
         cancelCast(npc, state, false);
     }
 
-    private void cancelCast(LivingEntity npc, CasterState state, boolean applySpellCooldown) {
+    private void cancelCast(
+            LivingEntity npc,
+            CasterState state,
+            boolean applySpellCooldown
+    ) {
         AbstractSpell spell = state.spell;
+
         if (spell != null) {
             int slot = state.spellSlot;
+
             completeSpell(npc, state, spell, state.spellLevel, true);
 
             if (slot >= 0 && slot < state.cooldowns.length) {
@@ -683,6 +748,7 @@ public class NpcCasterTick {
             boolean cancelled
     ) {
         boolean completed = true;
+
         try {
             spell.onServerCastComplete(
                     npc.level(),
@@ -698,17 +764,20 @@ public class NpcCasterTick {
                     npc.getUUID(),
                     exception
             );
+
             completed = false;
         } finally {
             if (state.magic.isCasting()) {
                 state.magic.resetCastingState();
             }
         }
+
         return completed;
     }
 
     private void clearCastState(LivingEntity npc, CasterState state) {
         AbstractSpell spell = state.spell;
+
         if (spell == null) {
             return;
         }
@@ -728,6 +797,7 @@ public class NpcCasterTick {
         state.targetX = 0;
         state.targetY = 0;
         state.targetZ = 0;
+        state.summonsToReplace = List.of();
     }
 
     private void sendBeamState(
@@ -786,6 +856,59 @@ public class NpcCasterTick {
         }
     }
 
+    private List<Entity> getOwnedSummons(LivingEntity npc) {
+        if (!(npc.level() instanceof ServerLevel serverLevel)) {
+            return List.of();
+        }
+
+        List<Entity> ownedSummons = new ArrayList<>();
+
+        for (Entity entity : serverLevel.getAllEntities()) {
+            if (!entity.isAlive() || !(entity instanceof IMagicSummon summon)) {
+                continue;
+            }
+
+            Entity owner = summon.getSummoner();
+
+            if (owner != null
+                    && owner.getUUID().equals(npc.getUUID())
+                    && owner.level() == serverLevel) {
+                ownedSummons.add(entity);
+            }
+        }
+
+        return ownedSummons;
+    }
+
+    private void removePreviousSummons(LivingEntity npc, List<Entity> previousSummons) {
+        if (previousSummons.isEmpty()
+                || !(npc.level() instanceof ServerLevel serverLevel)) {
+            return;
+        }
+
+        boolean removedAny = false;
+
+        for (Entity entity : previousSummons) {
+            if (!entity.isAlive()
+                    || entity.level() != serverLevel
+                    || !(entity instanceof IMagicSummon summon)) {
+                continue;
+            }
+
+            Entity owner = summon.getSummoner();
+
+            if (owner != null && owner.getUUID().equals(npc.getUUID())) {
+                entity.discard();
+                removedAny = true;
+            }
+        }
+
+        if (removedAny) {
+            summonScanTimes.remove(serverLevel);
+            summonersWithLivingSummons.remove(serverLevel);
+        }
+    }
+
     private boolean hasLivingSummons(LivingEntity npc) {
         if (!(npc.level() instanceof ServerLevel serverLevel)) {
             return false;
@@ -815,6 +938,7 @@ public class NpcCasterTick {
         return summonersWithLivingSummons.getOrDefault(serverLevel, Set.of())
                 .contains(npc.getUUID());
     }
+
     private int cooldownFor(LivingEntity npc, AbstractSpell spell) {
         return Math.max(
                 60,
@@ -835,10 +959,12 @@ public class NpcCasterTick {
             }
 
             SpellData data = SpellSlotType.spellOf(scroll);
+
             if (data != null && data.getSpell() != null) {
                 return true;
             }
         }
+
         return false;
     }
 
@@ -852,8 +978,10 @@ public class NpcCasterTick {
         }
 
         double range = NpcSpellStore.getRange(npc);
+
         if (state.cachedTargetId >= 0 && npc.tickCount < state.cacheUntilTick) {
             LivingEntity cached = targetById(npc, state.cachedTargetId);
+
             if (cached != null
                     && npc.distanceToSqr(cached) <= range * range
                     && NpcTargetRules.isValidTarget(npc, cached, rules)
@@ -863,8 +991,10 @@ public class NpcCasterTick {
         }
 
         LivingEntity target = scanForTarget(npc, rules);
+
         state.cachedTargetId = target == null ? -1 : target.getId();
         state.cacheUntilTick = npc.tickCount + 30;
+
         return target;
     }
 
@@ -919,6 +1049,7 @@ public class NpcCasterTick {
         }
 
         AABB searchBox = npc.getBoundingBox().inflate(8.0, 4.0, 8.0);
+
         List<LivingEntity> nearby = npc.level().getEntitiesOfClass(
                 LivingEntity.class,
                 searchBox,
@@ -932,6 +1063,7 @@ public class NpcCasterTick {
 
         for (LivingEntity candidate : nearby) {
             double distance = candidate.distanceToSqr(npc);
+
             if (distance < closestDistance) {
                 closest = candidate;
                 closestDistance = distance;
@@ -946,23 +1078,13 @@ public class NpcCasterTick {
                 && npc.tickCount - npc.getLastHurtByMobTimestamp() < 100;
     }
 
-    private int alliedMinionCount(LivingEntity npc) {
-        AABB searchBox = npc.getBoundingBox().inflate(12.0, 6.0, 12.0);
-        List<LivingEntity> nearby = npc.level().getEntitiesOfClass(
-                LivingEntity.class,
-                searchBox,
-                entity -> entity != npc && entity.isAlive()
-        );
-
-        return NpcTargetRules.alliedMinionCount(npc, nearby);
-    }
-
     private LivingEntity targetById(LivingEntity npc, int entityId) {
         if (entityId < 0) {
             return null;
         }
 
         Entity entity = npc.level().getEntity(entityId);
+
         return entity instanceof LivingEntity living && living.isAlive()
                 ? living
                 : null;
@@ -990,6 +1112,7 @@ public class NpcCasterTick {
     private void faceAway(LivingEntity npc, LivingEntity threat) {
         double dx = npc.getX() - threat.getX();
         double dz = npc.getZ() - threat.getZ();
+
         float yaw = (float) (Mth.atan2(dz, dx) * Mth.RAD_TO_DEG) - 90.0F;
 
         npc.setYRot(yaw);

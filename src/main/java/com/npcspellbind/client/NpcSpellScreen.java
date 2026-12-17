@@ -36,13 +36,17 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     private static final int BEHAVIOR_PANEL_X = 16;
     private static final int BEHAVIOR_PANEL_WIDTH = 388;
     private static final int BEHAVIOR_PANEL_HEIGHT = 60;
+
     private static final int FIRST_BEHAVIOR_PANEL_Y = 64;
     private static final int SECOND_BEHAVIOR_PANEL_Y = 133;
+    private static final int THIRD_BEHAVIOR_PANEL_Y = 202;
 
     private static final int BEHAVIOR_BUTTON_WIDTH = 300;
     private static final int BEHAVIOR_BUTTON_HEIGHT = 18;
+
     private static final int BEHAVIOR_BUTTON_X =
             BEHAVIOR_PANEL_X + (BEHAVIOR_PANEL_WIDTH - BEHAVIOR_BUTTON_WIDTH) / 2;
+
     private static final int BEHAVIOR_BUTTON_Y =
             (BEHAVIOR_PANEL_HEIGHT - BEHAVIOR_BUTTON_HEIGHT) / 2;
 
@@ -57,8 +61,10 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     private Button rangeApplyButton;
     private Button spellsTabButton;
     private Button behaviorTabButton;
+
     private Button cancelOnDamageButton;
     private Button standStillButton;
+    private Button resetSummonsButton;
 
     private Integer pendingRange;
     private long pendingRangeDeadline;
@@ -97,6 +103,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
                 20,
                 Component.literal("Range")
         ));
+
         rangeField.setMaxLength(3);
         rangeField.setFilter(value -> value.isEmpty() || value.matches("[0-9]{0,3}"));
         rangeField.setValue(Integer.toString(menu.getRange()));
@@ -132,6 +139,19 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
                 BEHAVIOR_BUTTON_HEIGHT
         ).build());
 
+        resetSummonsButton = addRenderableWidget(Button.builder(
+                Component.literal("[ ] Recasting summon spell resets all summons"),
+                button -> PacketDistributor.sendToServer(new NpcSetBehaviorPacket(
+                        NpcSetBehaviorPacket.RESET_SUMMONS_ON_RECAST,
+                        !menu.resetsSummonsOnRecast()
+                ))
+        ).bounds(
+                leftPos + BEHAVIOR_BUTTON_X,
+                topPos + THIRD_BEHAVIOR_PANEL_Y + BEHAVIOR_BUTTON_Y,
+                BEHAVIOR_BUTTON_WIDTH,
+                BEHAVIOR_BUTTON_HEIGHT
+        ).build());
+
         setActiveTab(Tab.SPELLS);
     }
 
@@ -142,6 +162,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         if (spellsTabButton != null) {
             spellsTabButton.active = tab != Tab.SPELLS;
         }
+
         if (behaviorTabButton != null) {
             behaviorTabButton.active = tab != Tab.BEHAVIOR;
         }
@@ -149,14 +170,21 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         if (rangeField != null) {
             rangeField.visible = tab == Tab.SPELLS;
         }
+
         if (rangeApplyButton != null) {
             rangeApplyButton.visible = tab == Tab.SPELLS;
         }
+
         if (cancelOnDamageButton != null) {
             cancelOnDamageButton.visible = tab == Tab.BEHAVIOR;
         }
+
         if (standStillButton != null) {
             standStillButton.visible = tab == Tab.BEHAVIOR;
+        }
+
+        if (resetSummonsButton != null) {
+            resetSummonsButton.visible = tab == Tab.BEHAVIOR;
         }
     }
 
@@ -166,14 +194,18 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         }
 
         String value = rangeField.getValue().trim();
+
         if (value.isEmpty()) {
             return;
         }
 
         try {
             int range = NpcSpellStore.clampRange(Integer.parseInt(value));
+
             pendingRange = range;
-            pendingRangeDeadline = System.currentTimeMillis() + RANGE_CONFIRMATION_TIMEOUT_MS;
+            pendingRangeDeadline =
+                    System.currentTimeMillis() + RANGE_CONFIRMATION_TIMEOUT_MS;
+
             rangeField.setValue(Integer.toString(range));
             PacketDistributor.sendToServer(new NpcSetRangePacket(range));
         } catch (NumberFormatException ignored) {
@@ -190,7 +222,8 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
         int serverRange = menu.getRange();
 
         if (pendingRange != null) {
-            if (serverRange == pendingRange || System.currentTimeMillis() >= pendingRangeDeadline) {
+            if (serverRange == pendingRange
+                    || System.currentTimeMillis() >= pendingRangeDeadline) {
                 pendingRange = null;
             } else {
                 return;
@@ -199,6 +232,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
 
         if (!rangeField.isFocused()) {
             String value = Integer.toString(serverRange);
+
             if (!rangeField.getValue().equals(value)) {
                 rangeField.setValue(value);
             }
@@ -208,6 +242,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
     private void updateBehaviorLabels() {
         if (cancelOnDamageButton != null) {
             String prefix = menu.cancelsCastingOnDamage() ? "[x] " : "[ ] ";
+
             cancelOnDamageButton.setMessage(Component.literal(
                     prefix + "Taking damage cancels spellcasting"
             ));
@@ -215,8 +250,17 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
 
         if (standStillButton != null) {
             String prefix = menu.standsStillWhileCasting() ? "[x] " : "[ ] ";
+
             standStillButton.setMessage(Component.literal(
                     prefix + "Stand still while spellcasting"
+            ));
+        }
+
+        if (resetSummonsButton != null) {
+            String prefix = menu.resetsSummonsOnRecast() ? "[x] " : "[ ] ";
+
+            resetSummonsButton.setMessage(Component.literal(
+                    prefix + "Recasting summon spell resets all summons"
             ));
         }
     }
@@ -265,6 +309,14 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
                     BEHAVIOR_PANEL_WIDTH,
                     BEHAVIOR_PANEL_HEIGHT
             );
+
+            drawPanel(
+                    gfx,
+                    x + BEHAVIOR_PANEL_X,
+                    y + THIRD_BEHAVIOR_PANEL_Y,
+                    BEHAVIOR_PANEL_WIDTH,
+                    BEHAVIOR_PANEL_HEIGHT
+            );
         }
     }
 
@@ -309,13 +361,22 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
             );
 
             SpellSlotType[] types = SpellSlotType.values();
+
             for (int i = 0; i < types.length; i++) {
                 String name = types[i].name().toLowerCase(Locale.ROOT);
                 String label = Character.toUpperCase(name.charAt(0)) + name.substring(1);
+
                 int centerX = NpcSpellMenu.SLOT_X_START + i * NpcSpellMenu.SLOT_DX + 9;
                 int labelY = NpcSpellMenu.SLOT_Y - font.lineHeight;
 
-                gfx.drawString(font, label, centerX - font.width(label) / 2, labelY, TEXT, false);
+                gfx.drawString(
+                        font,
+                        label,
+                        centerX - font.width(label) / 2,
+                        labelY,
+                        TEXT,
+                        false
+                );
             }
 
             gfx.drawString(
@@ -326,6 +387,7 @@ public class NpcSpellScreen extends AbstractContainerScreen<NpcSpellMenu> {
                     TEXT,
                     false
             );
+
             gfx.drawString(
                     font,
                     "blocks",
